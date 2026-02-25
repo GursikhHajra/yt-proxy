@@ -1,42 +1,63 @@
 const express = require("express");
 const cors = require("cors");
-const ytdl = require("ytdl-core");
+const { execSync, exec } = require("child_process");
 
 const app = express();
 app.use(cors());
 
+function ytdlp(videoId) {
+  return new Promise((resolve, reject) => {
+    const cmd = `yt-dlp -f "bestaudio" --get-url --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+    exec(cmd, { timeout: 30000 }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr || err.message));
+      const url = stdout.trim();
+      if (!url) return reject(new Error("No URL returned"));
+      resolve(url);
+    });
+  });
+}
+
+function ytdlpJson(videoId) {
+  return new Promise((resolve, reject) => {
+    const cmd = `yt-dlp -f "bestaudio" --dump-json --no-playlist "https://www.youtube.com/watch?v=${videoId}"`;
+    exec(cmd, { timeout: 30000 }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(stderr || err.message));
+      try {
+        const data = JSON.parse(stdout.trim());
+        resolve(data);
+      } catch(e) {
+        reject(new Error("JSON parse failed"));
+      }
+    });
+  });
+}
+
 app.get("/audio/:videoId", async (req, res) => {
   const { videoId } = req.params;
-  console.log("[Proxy] Request for:", videoId);
-
-  if (!ytdl.validateID(videoId)) {
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
     return res.status(400).json({ error: "Invalid video ID" });
   }
-
+  console.log("[Proxy] Request for:", videoId);
   try {
-    const info = await ytdl.getInfo(videoId);
-    const formats = ytdl.filterFormats(info.formats, "audioonly");
-    const best = formats.sort((a, b) => (b.audioBitrate || 0) - (a.audioBitrate || 0))[0];
-
-    if (!best?.url) {
-      return res.status(404).json({ error: "No audio stream found" });
-    }
-
-    console.log("[Proxy] Found audio:", best.mimeType, best.audioBitrate + "kbps");
+    const [url, info] = await Promise.all([
+      ytdlp(videoId),
+      ytdlpJson(videoId).catch(() => ({}))
+    ]);
+    console.log("[Proxy] Got URL for:", videoId);
     res.json({
-      url: best.url,
-      mimeType: best.mimeType,
-      bitrate: best.audioBitrate,
-      title: info.videoDetails.title,
-      duration: info.videoDetails.lengthSeconds,
+      url,
+      title: info.title || "",
+      duration: info.duration || 0,
+      mimeType: info.ext ? `audio/${info.ext}` : "audio/webm",
+      bitrate: info.abr || 0,
     });
-  } catch (err) {
-    console.error("[Proxy] Error:", err.message);
-    res.status(500).json({ error: err.message });
+  } catch (e) {
+    console.error("[Proxy] Error:", e.message);
+    res.status(500).json({ error: e.message });
   }
 });
 
-app.get("/health", (req, res) => res.json({ ok: true }));
+app.get("/health", (req, res) => res.json({ ok: true, tool: "yt-dlp" }));
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`YT Proxy running on port ${PORT}`));
+app.listen(PORT, () => console.log(`YT Proxy (yt-dlp) running on port ${PORT}`));
