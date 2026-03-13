@@ -13,7 +13,7 @@ function getAudioUrl(videoId) {
     const cmd = [
       "yt-dlp",
       "--no-playlist",
-      "--format", "bestaudio[ext=webm]/bestaudio/best",
+      "--format", "bestaudio/best",
       "--get-url",
       "--no-warnings",
       "--extractor-args", "youtube:player_client=web,mweb",
